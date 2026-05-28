@@ -1,0 +1,987 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MVP - Comprobador Fiscal de Comprobantes</title>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.10.111/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #111;
+      --panel: #1b1b1b;
+      --panel2: #242424;
+      --border: #333;
+      --text: #f1f1f1;
+      --muted: #b7b7b7;
+      --blue: #57a6ff;
+      --green: #4ade80;
+      --yellow: #facc15;
+      --red: #fb7185;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 18px;
+      font-family: Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    .container {
+      max-width: 1150px;
+      margin: 0 auto;
+    }
+
+    h1 {
+      text-align: center;
+      color: var(--blue);
+      margin-bottom: 8px;
+    }
+
+    .subtitle {
+      text-align: center;
+      color: var(--muted);
+      margin-bottom: 20px;
+      line-height: 1.4;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    label {
+      display: block;
+      color: var(--muted);
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+
+    input, textarea {
+      width: 100%;
+      border: 1px solid #3c3c3c;
+      background: #151515;
+      color: var(--text);
+      border-radius: 8px;
+      padding: 10px;
+      font-size: 15px;
+    }
+
+    textarea { min-height: 70px; resize: vertical; }
+
+    .hint {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.45;
+      margin-top: 8px;
+    }
+
+    .buttonRow {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 12px;
+    }
+
+    button, .fileButton {
+      border: 0;
+      border-radius: 9px;
+      padding: 11px 14px;
+      font-weight: bold;
+      cursor: pointer;
+      background: var(--blue);
+      color: #06111f;
+      display: inline-block;
+      text-align: center;
+    }
+
+    button.secondary, .fileButton.secondary {
+      background: #333;
+      color: var(--text);
+      border: 1px solid #555;
+    }
+
+    input[type=file] { display: none; }
+
+    .dropZone {
+      border: 2px dashed var(--blue);
+      background: #181818;
+      border-radius: 14px;
+      padding: 26px;
+      text-align: center;
+      cursor: pointer;
+      color: var(--muted);
+    }
+
+    .dropZone:hover { background: var(--panel2); }
+
+    .status {
+      display: inline-block;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: bold;
+    }
+
+    .ok { color: var(--green); border: 1px solid rgba(74, 222, 128, .45); background: rgba(74, 222, 128, .12); }
+    .warn { color: var(--yellow); border: 1px solid rgba(250, 204, 21, .45); background: rgba(250, 204, 21, .12); }
+    .bad { color: var(--red); border: 1px solid rgba(251, 113, 133, .45); background: rgba(251, 113, 133, .12); }
+
+    .fileResult {
+      border: 1px solid #353535;
+      border-radius: 12px;
+      padding: 14px;
+      margin-top: 12px;
+      background: #161616;
+    }
+
+    .fileTitle {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .metadata {
+      background: #202020;
+      border: 1px solid #393939;
+      border-radius: 9px;
+      padding: 10px;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    .output {
+      white-space: pre-wrap;
+      background: #151515;
+      border: 1px solid #333;
+      border-radius: 10px;
+      padding: 12px;
+      min-height: 120px;
+      max-height: 380px;
+      overflow-y: auto;
+      color: #ddd;
+    }
+
+    li { margin-bottom: 7px; }
+
+    .small {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    @media (max-width: 760px) {
+      body { padding: 12px; }
+      .grid { grid-template-columns: 1fr; }
+      .buttonRow { flex-direction: column; }
+      button, .fileButton { width: 100%; }
+      .dropZone { padding: 20px; }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1>Comprobador Fiscal de Comprobantes</h1>
+    <div class="subtitle">
+      MVP local para verificar razón social, NIF/CIF, dirección, CP, localidad/provincia y extraer datos básicos para registro.
+    </div>
+
+    <section class="card">
+      <h2>Datos fiscales esperados</h2>
+      <div class="grid">
+        <div>
+          <label>Razón social - validación estricta normalizada</label>
+          <input id="businessName" value="MAG CREATE SL" />
+        </div>
+        <div>
+          <label>NIF/CIF - validación estricta</label>
+          <input id="taxId" value="B70936422" />
+        </div>
+        <div>
+          <label>Dirección - validación semántica</label>
+          <input id="address" value="AV FRANCISCO GUERRERO 2 PTA. 10 A" />
+        </div>
+        <div>
+          <label>Código postal - validación estricta</label>
+          <input id="postalCode" value="28706" />
+        </div>
+        <div>
+          <label>Localidad esperada</label>
+          <input id="city" value="SAN SEBASTIAN DE LOS REYES" />
+        </div>
+        <div>
+          <label>Provincia esperada</label>
+          <input id="province" value="MADRID" />
+        </div>
+      </div>
+      <div class="buttonRow">
+        <button id="restoreDefaultsBtn" class="secondary" type="button">Restaurar datos MAG CREATE</button>
+      </div>
+
+      <div class="hint">
+        Las variantes aceptadas de localidad/provincia están hardcodeadas en <strong>CONFIG.geoEquivalences</strong>.
+        Para agregar nuevas, editá ese bloque al inicio del script.
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Cargar comprobantes</h2>
+      <div id="dropZone" class="dropZone">
+        Arrastrá PDFs o imágenes aquí, o usá los botones de abajo.
+      </div>
+
+      <div class="buttonRow">
+        <label class="fileButton">
+          Subir PDF / imagen / screenshot
+          <input id="fileInput" type="file" accept="application/pdf,image/*" multiple />
+        </label>
+        <label class="fileButton secondary">
+          Usar cámara del móvil
+          <input id="cameraInput" type="file" accept="image/*" capture="environment" />
+        </label>
+        <button id="clearBtn" class="secondary">Limpiar</button>
+        <button id="copyBtn" class="secondary">Copiar informe</button>
+      </div>
+
+      <div class="hint">
+        PDFs con texto: lectura directa. Fotos o screenshots: OCR local con Tesseract.js.
+        En iPhone/Android, el botón de cámara abre la cámara o la galería según el navegador.
+      </div>
+      <div id="mobileStatus" class="metadata">
+        Estado: listo para cargar comprobantes.
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Resultado</h2>
+      <div id="results" class="output">Aquí aparecerá el informe de validación.</div>
+    </section>
+
+    <section class="card">
+      <h2>Texto extraído</h2>
+      <div id="output" class="output">Aquí aparecerá el texto extraído.</div>
+    </section>
+  </div>
+
+  <script>
+    /*
+      ============================
+      CONFIGURACIÓN EDITABLE
+      ============================
+
+      Para agregar variantes aceptadas:
+      - editar CONFIG.geoEquivalences["28706"].acceptedLocalityVariants
+      - o crear otra entrada para otro código postal
+
+      La razón social y el NIF/CIF se validan en conjunto:
+      si uno falla, el comprobante queda en ERROR CRÍTICO.
+    */
+
+    const CONFIG = {
+      fiscalData: {
+        businessName: "MAG CREATE SL",
+        taxId: "B70936422",
+        address: "AV FRANCISCO GUERRERO 2 PTA. 10 A",
+        postalCode: "28706",
+        city: "SAN SEBASTIAN DE LOS REYES",
+        province: "MADRID"
+      },
+
+      geoEquivalences: {
+        "28706": {
+          canonicalCity: "SAN SEBASTIAN DE LOS REYES",
+          province: "MADRID",
+          acceptedLocalityVariants: [
+            "28706 MADRID",
+            "28706 MADRID MADRID",
+            "28706 SAN SEBASTIAN DE LOS REYES",
+            "28706 SAN SEBASTIAN DE LOS REYES MADRID",
+            "28706 SAN SEBASTIAN DE LOS REYES (MADRID)",
+            "28706 S SEBASTIAN DE LOS REYES",
+            "28706 S. SEBASTIAN DE LOS REYES",
+            "28706 SS DE LOS REYES",
+            "28706 SAN SEBASTIÁN DE LOS REYES"
+          ]
+        }
+      },
+
+      knownIssuers: [
+        {
+          name: "RENFE VIAJEROS S.M.E., S.A.",
+          taxId: "ESA86868189",
+          aliases: ["RENFE VIAJEROS", "RENFE VIAJEROS SME SA", "RENFE"]
+        }
+      ],
+
+      thresholds: {
+        addressTokenMatch: 0.80
+      }
+    };
+
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.10.111/pdf.worker.min.js";
+    }
+
+    const $ = id => document.getElementById(id);
+    const results = $("results");
+    const output = $("output");
+    const dropZone = $("dropZone");
+    const fileInput = $("fileInput");
+    const cameraInput = $("cameraInput");
+    const clearBtn = $("clearBtn");
+    const copyBtn = $("copyBtn");
+    const mobileStatus = $("mobileStatus");
+
+    loadDefaults();
+
+    function setMobileStatus(message) {
+      if (mobileStatus) mobileStatus.textContent = "Estado: " + message;
+      console.log("[Comprobador Fiscal]", message);
+    }
+
+    dropZone.addEventListener("click", () => fileInput.click());
+    dropZone.addEventListener("dragover", e => {
+      e.preventDefault();
+      dropZone.style.background = "#242424";
+    });
+    dropZone.addEventListener("dragleave", () => {
+      dropZone.style.background = "#181818";
+    });
+    dropZone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropZone.style.background = "#181818";
+      processFiles([...e.dataTransfer.files]);
+    });
+
+    fileInput.addEventListener("change", e => {
+      const files = Array.from(e.target.files || []);
+      setMobileStatus(files.length ? `${files.length} archivo(s) recibido(s).` : "No se seleccionó ningún archivo.");
+      processFiles(files);
+      e.target.value = "";
+    });
+    cameraInput.addEventListener("change", e => {
+      const files = Array.from(e.target.files || []);
+      setMobileStatus(files.length ? `Foto recibida: ${files[0].name || "imagen de cámara"} (${files[0].type || "tipo no informado"})` : "No se recibió ninguna foto desde la cámara.");
+      processFiles(files);
+      e.target.value = "";
+    });
+
+    clearBtn.addEventListener("click", () => {
+      results.textContent = "Aquí aparecerá el informe de validación.";
+      output.textContent = "Aquí aparecerá el texto extraído.";
+      fileInput.value = "";
+      cameraInput.value = "";
+    });
+
+    const restoreDefaultsBtn = $("restoreDefaultsBtn");
+    restoreDefaultsBtn.addEventListener("click", () => {
+      $("businessName").value = CONFIG.fiscalData.businessName;
+      $("taxId").value = CONFIG.fiscalData.taxId;
+      $("address").value = CONFIG.fiscalData.address;
+      $("postalCode").value = CONFIG.fiscalData.postalCode;
+      $("city").value = CONFIG.fiscalData.city;
+      $("province").value = CONFIG.fiscalData.province;
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      const text = results.innerText || results.textContent;
+      await navigator.clipboard.writeText(text);
+      copyBtn.textContent = "Informe copiado";
+      setTimeout(() => copyBtn.textContent = "Copiar informe", 1500);
+    });
+
+    function loadDefaults() {
+      const defaults = CONFIG.fiscalData;
+      const fields = ["businessName", "taxId", "address", "postalCode", "city", "province"];
+      for (const field of fields) {
+        const el = $(field);
+        if (el && !el.value) el.value = defaults[field];
+      }
+    }
+
+    function getExpectedData() {
+      return {
+        businessName: $("businessName").value,
+        taxId: $("taxId").value,
+        address: $("address").value,
+        postalCode: $("postalCode").value,
+        city: $("city").value,
+        province: $("province").value
+      };
+    }
+
+    async function processFiles(files) {
+      const accepted = files.filter(isSupportedFile);
+
+      if (!files || !files.length) {
+        setMobileStatus("No se recibió ningún archivo.");
+        return;
+      }
+
+      if (!accepted.length) {
+        setMobileStatus("El archivo recibido no parece PDF ni imagen compatible. Probá con screenshot JPG/PNG.");
+        results.textContent = "No se procesó ningún archivo compatible.";
+        return;
+      }
+
+      setMobileStatus(`Procesando ${accepted.length} archivo(s)...`);
+      results.textContent = "Procesando comprobantes...";
+      output.textContent = "Extrayendo texto...";
+
+      const reports = [];
+      const texts = [];
+
+      for (const file of accepted) {
+        try {
+          const text = await extractText(file);
+          const report = validateFiscalData(text, getExpectedData(), file.name);
+          reports.push(report);
+          texts.push(`===== ${file.name} =====\n${text}`);
+        } catch (err) {
+          setMobileStatus(`Error leyendo ${file.name || "archivo"}: ${err.message}`);
+          reports.push({
+            fileName: file.name || "archivo sin nombre",
+            globalStatus: "bad",
+            globalLabel: "No se pudo leer",
+            checks: [{ label: "Lectura", status: "bad", message: err.message }],
+            metadata: null
+          });
+        }
+      }
+
+      renderReports(reports);
+      output.textContent = texts.join("\n\n").trim() || "No se extrajo texto.";
+      setMobileStatus("Proceso terminado.");
+    }
+
+    function isSupportedFile(file) {
+      if (!file) return false;
+      const type = (file.type || "").toLowerCase();
+      const name = (file.name || "").toLowerCase();
+
+      return (
+        type === "application/pdf" ||
+        type.startsWith("image/") ||
+        name.endsWith(".pdf") ||
+        name.endsWith(".jpg") ||
+        name.endsWith(".jpeg") ||
+        name.endsWith(".png") ||
+        name.endsWith(".webp") ||
+        name.endsWith(".heic") ||
+        name.endsWith(".heif") ||
+        type === ""
+      );
+    }
+
+    function isPdfFile(file) {
+      const type = (file.type || "").toLowerCase();
+      const name = (file.name || "").toLowerCase();
+      return type === "application/pdf" || name.endsWith(".pdf");
+    }
+
+    function isImageFile(file) {
+      const type = (file.type || "").toLowerCase();
+      const name = (file.name || "").toLowerCase();
+      return (
+        type.startsWith("image/") ||
+        name.endsWith(".jpg") ||
+        name.endsWith(".jpeg") ||
+        name.endsWith(".png") ||
+        name.endsWith(".webp") ||
+        name.endsWith(".heic") ||
+        name.endsWith(".heif") ||
+        type === ""
+      );
+    }
+
+    async function extractText(file) {
+      setMobileStatus(`Leyendo ${file.name || "archivo"} (${file.type || "tipo no informado"})...`);
+      if (isPdfFile(file)) return extractPDFText(file);
+      if (isImageFile(file)) return extractImageText(file);
+      throw new Error("Tipo de archivo no soportado.");
+    }
+
+    async function extractPDFText(file) {
+      if (!window.pdfjsLib) throw new Error("PDF.js no está disponible.");
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      let fullText = "";
+
+      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        const page = await pdf.getPage(pageNum);
+        const content = await page.getTextContent();
+        const pageText = content.items.map(item => item.str).join(" ");
+        fullText += `\n--- Página ${pageNum} ---\n${pageText}`;
+      }
+
+      return fullText.trim();
+    }
+
+    async function extractImageText(file) {
+      if (!window.Tesseract) {
+        throw new Error("Tesseract.js no está disponible. Abrí el archivo en Chrome/Safari normal, no dentro de WhatsApp, y verificá conexión a internet.");
+      }
+
+      const fileName = file.name || "foto de cámara";
+      results.textContent = `Preparando OCR de ${fileName}...`;
+      setMobileStatus(`Preparando imagen para OCR: ${fileName}`);
+
+      let imageSource = null;
+      let objectUrl = null;
+
+      try {
+        objectUrl = URL.createObjectURL(file);
+        imageSource = await imageToDataUrl(objectUrl).catch(() => objectUrl);
+
+        const result = await Tesseract.recognize(imageSource, "spa+eng", {
+          logger: msg => {
+            if (msg.status === "recognizing text") {
+              const pct = Math.round((msg.progress || 0) * 100);
+              const message = `Haciendo OCR de ${fileName}... ${pct}%`;
+              results.textContent = message;
+              setMobileStatus(message);
+            } else if (msg.status) {
+              setMobileStatus(`OCR: ${msg.status}`);
+            }
+          }
+        });
+
+        setMobileStatus(`OCR finalizado: ${fileName}`);
+        return result.data.text || "";
+      } finally {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      }
+    }
+
+    function imageToDataUrl(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxSide = 1800;
+          let { width, height } = img;
+
+          if (width > maxSide || height > maxSide) {
+            const scale = Math.min(maxSide / width, maxSide / height);
+            width = Math.round(width * scale);
+            height = Math.round(height * scale);
+          }
+
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL("image/png"));
+        };
+        img.onerror = reject;
+        img.src = src;
+      });
+    }
+
+    function validateFiscalData(rawText, expected, fileName) {
+      const normalizedText = normalizeText(rawText);
+      const compactText = compact(normalizedText);
+      const metadata = extractInvoiceMetadata(rawText);
+
+      const expectedName = normalizeLegalName(expected.businessName);
+      const foundName = containsStrictNormalized(normalizedText, expectedName);
+
+      const expectedTaxId = normalizeTaxId(expected.taxId);
+      const foundTaxId = compactText.includes(expectedTaxId);
+
+      const identityOk = foundName && foundTaxId;
+
+      const expectedAddress = normalizeAddress(expected.address);
+      const addressResult = containsSemanticAddress(normalizedText, expectedAddress);
+
+      const expectedPostalCode = onlyDigits(expected.postalCode);
+      const foundPostalCode = normalizedText.includes(expectedPostalCode);
+
+      const localityResult = validateLocalityProvince(normalizedText, expected);
+
+      const checks = [
+        {
+          label: "Identidad fiscal receptor",
+          status: identityOk ? "ok" : "bad",
+          message: identityOk
+            ? "Razón social y NIF/CIF encontrados correctamente."
+            : "ERROR CRÍTICO: razón social y NIF/CIF deben estar ambos correctos."
+        },
+        {
+          label: "Razón social",
+          status: foundName ? "ok" : "bad",
+          message: foundName
+            ? `Encontrada: ${expected.businessName}`
+            : `No se encontró exactamente, tras normalización formal: ${expected.businessName}`
+        },
+        {
+          label: "NIF/CIF receptor",
+          status: foundTaxId ? "ok" : "bad",
+          message: foundTaxId ? `Encontrado: ${expected.taxId}` : `No se encontró: ${expected.taxId}`
+        },
+        {
+          label: "Dirección",
+          status: addressResult.status,
+          message: addressResult.message
+        },
+        {
+          label: "Código postal",
+          status: foundPostalCode ? "ok" : "bad",
+          message: foundPostalCode ? `Encontrado: ${expected.postalCode}` : `No se encontró: ${expected.postalCode}`
+        },
+        {
+          label: "Localidad / provincia",
+          status: localityResult.status,
+          message: localityResult.message
+        }
+      ];
+
+      const badCount = checks.filter(c => c.status === "bad").length;
+      const warnCount = checks.filter(c => c.status === "warn").length;
+
+      let globalStatus = "ok";
+      let globalLabel = "Correcto";
+      if (badCount > 0) {
+        globalStatus = "bad";
+        globalLabel = "Revisar / no contabilizar automático";
+      } else if (warnCount > 0) {
+        globalStatus = "warn";
+        globalLabel = "Correcto con matices";
+      }
+
+      return { fileName, globalStatus, globalLabel, checks, metadata };
+    }
+
+    function normalizeText(value) {
+      return String(value || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toUpperCase()
+        .replace(/[ºª]/g, " ")
+        .replace(/[.,;:()[\]{}\-_/\\]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function compact(value) {
+      return String(value || "").replace(/\s+/g, "");
+    }
+
+    function onlyDigits(value) {
+      return String(value || "").replace(/\D/g, "");
+    }
+
+    function normalizeTaxId(value) {
+      return compact(normalizeText(value));
+    }
+
+    function normalizeLegalName(value) {
+      return normalizeText(value)
+        .replace(/\bS\s+L\b/g, "SL")
+        .replace(/\bS\s+A\b/g, "SA")
+        .replace(/\bS\s+L\s+U\b/g, "SLU")
+        .replace(/\bSOCIEDAD LIMITADA\b/g, "SL")
+        .replace(/\bSOCIEDAD ANONIMA\b/g, "SA")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function normalizeAddress(value) {
+      return normalizeText(value)
+        .replace(/\bAVDA\b/g, "AVENIDA")
+        .replace(/\bAVD\b/g, "AVENIDA")
+        .replace(/\bAV\b/g, "AVENIDA")
+        .replace(/\bC\b/g, "CALLE")
+        .replace(/\bCL\b/g, "CALLE")
+        .replace(/\bPZA\b/g, "PLAZA")
+        .replace(/\bPLZ\b/g, "PLAZA")
+        .replace(/\bPTA\b/g, "PUERTA")
+        .replace(/\bPTE\b/g, "PUERTA")
+        .replace(/\bN\b/g, "NUMERO")
+        .replace(/\bNO\b/g, "NUMERO")
+        .replace(/\bNRO\b/g, "NUMERO")
+        .replace(/\bNUM\b/g, "NUMERO")
+        .replace(/\bPUERTA\s+(\d+)\s+([A-Z])\b/g, "PUERTA $1$2")
+        .replace(/\b(\d+)\s+([A-Z])\b/g, "$1$2")
+        .replace(/\s+/g, " ")
+        .trim();
+    }
+
+    function containsStrictNormalized(normalizedText, normalizedExpected) {
+      const textLegal = normalizeLegalName(normalizedText);
+      return compact(textLegal).includes(compact(normalizedExpected));
+    }
+
+    function containsSemanticAddress(normalizedText, expectedAddress) {
+      const textAddress = normalizeAddress(normalizedText);
+      const expected = normalizeAddress(expectedAddress);
+
+      if (textAddress.includes(expected)) {
+        return {
+          status: "ok",
+          message: `Dirección compatible encontrada: ${expectedAddress}`
+        };
+      }
+
+      const ignored = new Set(["AVENIDA", "CALLE", "PLAZA", "DE", "DEL", "LA", "EL", "LOS", "LAS", "NUMERO"]);
+      const tokens = expected.split(" ").filter(t => t.length > 1 && !ignored.has(t));
+      const matched = tokens.filter(t => textAddress.includes(t));
+      const score = tokens.length ? matched.length / tokens.length : 0;
+
+      if (score >= CONFIG.thresholds.addressTokenMatch) {
+        return {
+          status: "warn",
+          message: `Dirección compatible por tokens (${Math.round(score * 100)}%). Revisar matiz.`
+        };
+      }
+
+      return {
+        status: "bad",
+        message: `No se encontró una dirección compatible con: ${expectedAddress}`
+      };
+    }
+
+    function validateLocalityProvince(normalizedText, expected) {
+      const cp = onlyDigits(expected.postalCode);
+      const geo = CONFIG.geoEquivalences[cp];
+
+      const directCandidates = [
+        `${expected.postalCode} ${expected.city}`,
+        `${expected.postalCode} ${expected.city} ${expected.province}`,
+        `${expected.postalCode} ${expected.city} (${expected.province})`,
+        `${expected.postalCode} ${expected.province}`
+      ];
+
+      const accepted = geo
+        ? [...directCandidates, ...geo.acceptedLocalityVariants]
+        : directCandidates;
+
+      const match = accepted.find(v => normalizedText.includes(normalizeText(v)));
+
+      if (!match) {
+        return {
+          status: "bad",
+          message: `No se encontró localidad/provincia compatible con ${expected.postalCode} ${expected.city} (${expected.province}).`
+        };
+      }
+
+      const canonical = normalizeText(`${expected.postalCode} ${expected.city} ${expected.province}`);
+      const matchedNormalized = normalizeText(match);
+
+      if (matchedNormalized === canonical) {
+        return {
+          status: "ok",
+          message: `Localidad/provincia encontrada: ${match}`
+        };
+      }
+
+      return {
+        status: "warn",
+        message: `Variante aceptada encontrada: ${match}`
+      };
+    }
+
+    function extractInvoiceMetadata(rawText) {
+      const normalized = normalizeText(rawText);
+      const firstChunk = rawText.slice(0, 1200);
+
+      const issuer = detectIssuer(normalized, firstChunk);
+
+      const invoiceNumber = matchFirst(rawText, [
+        /FACTURA\s+N[ÚU]MERO\s*:?\s*([A-Z0-9\-\/]+)/i,
+        /N[ÚU]MERO\s+DE\s+FACTURA\s*:?\s*([A-Z0-9\-\/]+)/i,
+        /N[ºO]\s*FACTURA\s*:?\s*([A-Z0-9\-\/]+)/i,
+        /FACTURA\s*:?\s*([A-Z0-9\-\/]{5,})/i
+      ]);
+
+      const invoiceDate = parseInvoiceDate(rawText);
+      const serviceDates = extractServiceDates(rawText);
+      const periodBase = serviceDates[0] || invoiceDate;
+      const registrationPeriod = periodBase
+        ? `${periodBase.year}-${String(periodBase.month).padStart(2, "0")}`
+        : null;
+
+      return {
+        issuerName: issuer.name || "No detectado",
+        issuerTaxId: issuer.taxId || "No detectado",
+        invoiceNumber: invoiceNumber || "No detectado",
+        invoiceDate: invoiceDate ? formatDate(invoiceDate) : "No detectada",
+        serviceDates: serviceDates.length ? serviceDates.map(formatDate).join(", ") : "No detectadas",
+        registrationPeriod: registrationPeriod || "No detectado"
+      };
+    }
+
+    function detectIssuer(normalizedText, firstChunk) {
+      for (const issuer of CONFIG.knownIssuers) {
+        const candidates = [issuer.name, issuer.taxId, ...(issuer.aliases || [])].map(normalizeText);
+        if (candidates.some(c => normalizedText.includes(c))) {
+          return { name: issuer.name, taxId: issuer.taxId };
+        }
+      }
+
+      const taxId = matchFirst(firstChunk, [
+        /(?:NIF|CIF|NIVA|VAT|IVA)\s*:?\s*((?:ES)?[A-Z][0-9]{8,}|[A-Z][0-9]{8})/i
+      ]);
+
+      const name = matchFirst(firstChunk, [
+        /([A-Z0-9 .,&ÁÉÍÓÚÜÑ-]{5,100}?(?:S\.?\s*L\.?|S\.?\s*A\.?|S\.?\s*M\.?\s*E\.?,?\s*S\.?\s*A\.?))\s+(?:AV|AVENIDA|C\/|CALLE|NIF|CIF|NIVA)/i,
+        /^\s*([A-Z0-9 .,&ÁÉÍÓÚÜÑ-]{5,100})\s+(?:NIF|CIF|NIVA)\s*:/im
+      ]);
+
+      return {
+        name: name ? name.replace(/\s+/g, " ").trim() : null,
+        taxId: taxId ? taxId.toUpperCase().replace(/\s+/g, "") : null
+      };
+    }
+
+    function parseInvoiceDate(rawText) {
+      const text = String(rawText || "").replace(/\s+/g, " ");
+
+      const numeric = matchFirst(text, [
+        /(?:FECHA\s*(?:DE)?\s*FACTURA|FECHA|EMISI[ÓO]N)\s*:?\s*(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/i,
+        /\b(\d{1,2}[\/-]\d{1,2}[\/-]\d{4})\b/
+      ]);
+
+      if (numeric) return parseNumericDate(numeric);
+
+      const longDate = text.match(/\b(\d{1,2})\s+DE\s+([A-ZÁÉÍÓÚÜÑ]+)\s+DE\s+(\d{4})\b/i);
+      if (longDate) return parseSpanishDate(longDate[1], longDate[2], longDate[3]);
+
+      return null;
+    }
+
+    function extractServiceDates(rawText) {
+      const results = [];
+      const patterns = [
+        /F\.\s*VIAJE\s*:?\s*(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/ig,
+        /FECHA\s+SERVICIO\s*:?\s*(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/ig,
+        /FECHA\s+DE\s+SERVICIO\s*:?\s*(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/ig,
+        /PER[IÍ]ODO\s*:?\s*(\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/ig
+      ];
+
+      for (const pattern of patterns) {
+        let match;
+        while ((match = pattern.exec(rawText)) !== null) {
+          const parsed = parseNumericDate(match[1]);
+          if (parsed) results.push(parsed);
+        }
+      }
+
+      return dedupeDates(results);
+    }
+
+    function parseNumericDate(value) {
+      const match = String(value || "").match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/);
+      if (!match) return null;
+      let year = Number(match[3]);
+      if (year < 100) year += 2000;
+      return { day: Number(match[1]), month: Number(match[2]), year };
+    }
+
+    function parseSpanishDate(day, monthName, year) {
+      const months = {
+        ENERO: 1, FEBRERO: 2, MARZO: 3, ABRIL: 4, MAYO: 5, JUNIO: 6,
+        JULIO: 7, AGOSTO: 8, SEPTIEMBRE: 9, SETIEMBRE: 9, OCTUBRE: 10,
+        NOVIEMBRE: 11, DICIEMBRE: 12
+      };
+      const month = months[normalizeText(monthName)];
+      return month ? { day: Number(day), month, year: Number(year) } : null;
+    }
+
+    function formatDate(date) {
+      return `${String(date.day).padStart(2, "0")}/${String(date.month).padStart(2, "0")}/${date.year}`;
+    }
+
+    function dedupeDates(dates) {
+      const seen = new Set();
+      return dates.filter(date => {
+        const key = formatDate(date);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    }
+
+    function matchFirst(text, patterns) {
+      for (const pattern of patterns) {
+        const match = String(text || "").match(pattern);
+        if (match && match[1]) return match[1].trim();
+      }
+      return null;
+    }
+
+    function renderReports(reports) {
+      results.innerHTML = "";
+
+      for (const report of reports) {
+        const wrapper = document.createElement("div");
+        wrapper.className = "fileResult";
+
+        const title = document.createElement("div");
+        title.className = "fileTitle";
+        title.innerHTML = `<strong>${escapeHtml(report.fileName)}</strong><span class="status ${report.globalStatus}">${escapeHtml(report.globalLabel)}</span>`;
+        wrapper.appendChild(title);
+
+        if (report.metadata) {
+          const metadata = document.createElement("div");
+          metadata.className = "metadata";
+          metadata.innerHTML = `
+            <strong>Datos para registro</strong><br>
+            Emisor: ${escapeHtml(report.metadata.issuerName)}<br>
+            NIF/CIF emisor: ${escapeHtml(report.metadata.issuerTaxId)}<br>
+            Nº factura: ${escapeHtml(report.metadata.invoiceNumber)}<br>
+            Fecha factura: ${escapeHtml(report.metadata.invoiceDate)}<br>
+            Fecha/s servicio/período: ${escapeHtml(report.metadata.serviceDates)}<br>
+            Período sugerido: ${escapeHtml(report.metadata.registrationPeriod)}
+          `;
+          wrapper.appendChild(metadata);
+        }
+
+        const list = document.createElement("ul");
+        for (const check of report.checks) {
+          const li = document.createElement("li");
+          li.innerHTML = `<span class="status ${check.status}">${statusLabel(check.status)}</span> <strong>${escapeHtml(check.label)}:</strong> ${escapeHtml(check.message)}`;
+          list.appendChild(li);
+        }
+        wrapper.appendChild(list);
+
+        results.appendChild(wrapper);
+      }
+    }
+
+    function statusLabel(status) {
+      if (status === "ok") return "OK";
+      if (status === "warn") return "MATIZ";
+      return "ERROR";
+    }
+
+    function escapeHtml(value) {
+      return String(value || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+  </script>
+</body>
+</html>
